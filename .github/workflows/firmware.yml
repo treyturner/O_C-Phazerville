@@ -105,18 +105,18 @@ jobs:
         } >> "$GITHUB_ENV"
 
     - name: Merge upstream source
+      id: merge-upstream
       if: steps.build-gate.outputs.should_build == 'true' && steps.source.outputs.ref != ''
-      run: |
-        git config user.name "github-actions[bot]"
-        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-        git remote add upstream "https://github.com/${UPSTREAM_REPOSITORY}.git"
-        git fetch --tags upstream "${{ steps.source.outputs.ref }}"
-        git merge --no-commit --no-ff FETCH_HEAD
-        git submodule update --init --recursive
-        echo "SOURCE_SHORT_SHA=$(git rev-parse --short FETCH_HEAD)" >> "$GITHUB_ENV"
+      uses: treyturner/codercom-templates/.github/actions/resolve-upstream-merge-conflict@cec34f900e396bc440d8e1d473d337dfcdaae5f6
+      with:
+        upstream-repository: ${{ env.UPSTREAM_REPOSITORY }}
+        upstream-ref: ${{ steps.source.outputs.ref }}
+        update-submodules: 'true'
 
     - name: Setup build metadata
       if: steps.build-gate.outputs.should_build == 'true'
+      env:
+        SOURCE_SHORT_SHA: ${{ steps.merge-upstream.outputs.source-short-sha }}
       run: |
         upstream_version="$(tail -n 1 software/src/OC_version.h | tr -d '"')"
         release_version="${upstream_version}+build.${GITHUB_RUN_NUMBER}"
