@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       upstream_ref:
-        description: 'Tag, branch, or SHA in upstream T32 history. Defaults to the latest stable T32 release.'
+        description: 'Tag, branch, or SHA in upstream T32 history. Defaults to the upstream T32 tip.'
         required: false
 
 permissions:
@@ -42,7 +42,6 @@ jobs:
       shell: bash
       env:
         UPSTREAM_REF: ${{ github.event.inputs.upstream_ref }}
-        GH_TOKEN: ${{ github.token }}
       run: |
         upstream_url="https://github.com/${UPSTREAM_REPOSITORY}.git"
         upstream_branch="refs/heads/${UPSTREAM_BRANCH}"
@@ -50,47 +49,28 @@ jobs:
         upstream_update=false
 
         if [[ "${GITHUB_EVENT_NAME}" == "schedule" ]]; then
-          # pin the upstream branch head so the cache key and merge agree
-          ref="$(git ls-remote --exit-code "$upstream_url" "$upstream_branch" | cut -f1)"
           upstream_update=true
+        fi
+
+        if [[ "$upstream_update" == true || ( "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && -z "$UPSTREAM_REF" ) ]]; then
+          # Pin the branch tip before checking the cache or merging.
+          ref="$(git ls-remote --exit-code "$upstream_url" "$upstream_branch" | cut -f1)"
         elif [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+          if [[ "$UPSTREAM_REF" == -* ]] || ! git check-ref-format --allow-onelevel "$UPSTREAM_REF"; then
+            echo '::error::upstream_ref must be a branch, tag, or commit SHA'
+            exit 1
+          fi
+
+          git fetch --no-tags -- "$upstream_url" "$UPSTREAM_REF"
+          ref="$(git rev-parse --verify 'FETCH_HEAD^{commit}')"
           git fetch --no-tags -- "$upstream_url" "$upstream_branch"
           branch_tip="$(git rev-parse --verify 'FETCH_HEAD^{commit}')"
 
-          if [[ -n "$UPSTREAM_REF" ]]; then
-            if [[ "$UPSTREAM_REF" == -* ]] || ! git check-ref-format --allow-onelevel "$UPSTREAM_REF"; then
-              echo '::error::upstream_ref must be a branch, tag, or commit SHA'
-              exit 1
-            fi
-
-            git fetch --no-tags -- "$upstream_url" "$UPSTREAM_REF"
-            ref="$(git rev-parse --verify 'FETCH_HEAD^{commit}')"
-            git merge-base --is-ancestor "$ref" "$branch_tip" || {
-              status=$?
-              echo "::error::Could not verify that the selected commit is in upstream ${UPSTREAM_BRANCH} history"
-              exit "$status"
-            }
-          else
-            release_tags="$(gh api --paginate "repos/${UPSTREAM_REPOSITORY}/releases?per_page=100" |
-              jq -sr '[.[][] | select(.draft == false and .prerelease == false and .published_at != null)]
-                | sort_by(.published_at, .id) | reverse | .[].tag_name')"
-
-            # Keep upstream tags separate from the fork's release tags.
-            git fetch --no-tags -- "$upstream_url" 'refs/tags/*:refs/upstream-release-tags/*'
-            while IFS= read -r tag; do
-              candidate="$(git rev-parse --verify --quiet "refs/upstream-release-tags/${tag}^{commit}")" || continue
-              if git merge-base --is-ancestor "$candidate" "$branch_tip"; then
-                ref="$candidate"
-                echo "Selected upstream release ${tag} (${ref})"
-                break
-              fi
-            done <<< "$release_tags"
-
-            if [[ -z "$ref" ]]; then
-              echo "::error::No published stable release is reachable from upstream ${UPSTREAM_BRANCH}"
-              exit 1
-            fi
-          fi
+          git merge-base --is-ancestor "$ref" "$branch_tip" || {
+            status=$?
+            echo "::error::Could not verify that the selected commit is in upstream ${UPSTREAM_BRANCH} history"
+            exit "$status"
+          }
         fi
 
         {
