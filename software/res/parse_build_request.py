@@ -24,6 +24,8 @@ for item in flags:
         custom_defines += " -DNO_APPLET_CVSEQ"
     if f == 'LTO':
         custom_defines += " -DTEENSY_OPT_SMALLEST_CODE_LTO"
+    if f.startswith('TINRS'):
+        custom_defines += " -DTINRS_ENCODERS"
     if f.startswith('VOR'):
         custom_defines += " -DVOR"
     if f.startswith('BUCHLA') or f.startswith('NLM') or f.startswith('NORTHERN'):
